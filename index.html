@@ -1,0 +1,1402 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>How Large Language Models Actually Work</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=DM+Sans:opsz,wght@9..40,300;9..40,400;9..40,500&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-dark: #0d0d0d;
+      --bg-card: #161616;
+      --bg-elevated: #1a1a1a;
+      --text-primary: #e8e6e3;
+      --text-secondary: #9a9a9a;
+      --text-dim: #666;
+      --accent: #c4856a;
+      --accent-soft: #d49a7a;
+      --accent-glow: rgba(196, 133, 106, 0.25);
+      --beige: #d9b99a;
+      --beige-dim: #b08a6a;
+      --blue: #6b9fd4;
+      --green: #7bc9a3;
+      --red: #d46b6b;
+      --font-display: 'Instrument Serif', Georgia, serif;
+      --font-body: 'DM Sans', system-ui, sans-serif;
+    }
+
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      background: var(--bg-dark);
+      color: var(--text-primary);
+      font-family: var(--font-body);
+      font-size: 18px;
+      line-height: 1.75;
+      overflow-x: hidden;
+    }
+
+    /* LANGUAGE SELECTOR */
+    .lang-selector {
+      position: fixed;
+      top: 1.5rem;
+      right: 1.5rem;
+      z-index: 1000;
+      display: flex;
+      background: var(--bg-card);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .lang-btn {
+      padding: 0.5rem 1rem;
+      font-size: 0.8rem;
+      font-family: var(--font-body);
+      background: transparent;
+      border: none;
+      color: var(--text-dim);
+      cursor: pointer;
+      transition: all 0.2s ease;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .lang-btn:hover { color: var(--text-secondary); }
+    .lang-btn.active { background: var(--accent); color: var(--bg-dark); }
+    .lang-btn:first-child { border-right: 1px solid rgba(255,255,255,0.1); }
+
+    /* Language visibility */
+    .en, .fr { display: none !important; }
+    html[lang="en"] .en { display: block !important; }
+    html[lang="fr"] .fr { display: block !important; }
+    html[lang="en"] span.en, html[lang="en"] strong.en { display: inline !important; }
+    html[lang="fr"] span.fr, html[lang="fr"] strong.fr { display: inline !important; }
+    html[lang="en"] .answer-label.en { display: block !important; }
+    html[lang="fr"] .answer-label.fr { display: block !important; }
+
+    /* HERO */
+    .hero {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+      padding: 2rem;
+      position: relative;
+    }
+    .hero::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: 
+        radial-gradient(ellipse at 30% 30%, rgba(196, 133, 106, 0.06) 0%, transparent 50%),
+        radial-gradient(ellipse at 70% 70%, rgba(107, 159, 212, 0.04) 0%, transparent 50%);
+      pointer-events: none;
+    }
+    .hero h1 {
+      font-family: var(--font-display);
+      font-size: clamp(2.5rem, 7vw, 5rem);
+      font-weight: 400;
+      line-height: 1.15;
+      margin-bottom: 1.5rem;
+      max-width: 800px;
+      opacity: 0;
+      animation: fadeUp 1s ease forwards;
+    }
+    .hero h1 em { font-style: italic; color: var(--accent); }
+    .hero .subtitle {
+      font-size: 1.15rem;
+      color: var(--text-secondary);
+      max-width: 520px;
+      opacity: 0;
+      animation: fadeUp 1s ease 0.3s forwards;
+    }
+    .scroll-hint {
+      position: absolute;
+      bottom: 3rem;
+      opacity: 0;
+      animation: fadeUp 1s ease 0.6s forwards, float 2.5s ease-in-out infinite 1.6s;
+      color: var(--text-dim);
+      font-size: 0.8rem;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.5rem;
+    }
+    .scroll-hint svg { width: 20px; height: 20px; stroke: var(--beige-dim); }
+
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(30px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes float {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(8px); }
+    }
+
+    /* NARRATIVE */
+    .narrative { max-width: 720px; margin: 0 auto; padding: 0 2rem; }
+    .narrative-section {
+      padding: 12vh 0;
+      border-bottom: 1px solid rgba(255,255,255,0.03);
+    }
+    .part-label {
+      font-size: 0.7rem;
+      text-transform: uppercase;
+      letter-spacing: 0.25em;
+      color: var(--accent);
+      margin-bottom: 1.5rem;
+    }
+    .narrative h2 {
+      font-family: var(--font-display);
+      font-size: clamp(1.8rem, 4vw, 2.5rem);
+      font-weight: 400;
+      margin-bottom: 2rem;
+      line-height: 1.25;
+    }
+    .narrative h3 {
+      font-family: var(--font-display);
+      font-size: 1.35rem;
+      font-weight: 400;
+      margin: 3rem 0 1.25rem;
+      color: var(--beige);
+    }
+    .narrative p {
+      color: var(--text-secondary);
+      margin-bottom: 1.5rem;
+    }
+    .narrative p strong { color: var(--text-primary); font-weight: 500; }
+    .narrative p em { color: var(--beige); font-style: italic; }
+
+    .highlight-box {
+      background: var(--bg-card);
+      border-left: 3px solid var(--accent);
+      padding: 1.5rem 1.75rem;
+      margin: 2rem 0;
+      border-radius: 0 8px 8px 0;
+    }
+    .highlight-box p { margin: 0; color: var(--text-primary); }
+    .highlight-box p:not(:last-child) { margin-bottom: 1rem; }
+
+    /* VISUAL BREAKS */
+    .visual-break {
+      margin: 4rem -2rem;
+      padding: 4rem 2rem;
+      background: var(--bg-card);
+      border-top: 1px solid rgba(255,255,255,0.03);
+      border-bottom: 1px solid rgba(255,255,255,0.03);
+    }
+    .visual-break-wide {
+      margin: 5rem 0;
+      padding: 5rem 0;
+      background: linear-gradient(180deg, var(--bg-dark) 0%, var(--bg-card) 15%, var(--bg-card) 85%, var(--bg-dark) 100%);
+      width: 100vw;
+      margin-left: calc(-50vw + 50%);
+    }
+    .visual-inner { max-width: 900px; margin: 0 auto; padding: 0 2rem; }
+
+    /* PREDICTION DEMO */
+    .prediction-demo {
+      background: var(--bg-elevated);
+      border-radius: 16px;
+      padding: 2.5rem;
+      border: 1px solid rgba(255,255,255,0.05);
+    }
+    .prediction-label {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.15em;
+      color: var(--text-dim);
+      margin-bottom: 1.5rem;
+    }
+    .prediction-sentence {
+      font-size: 1.5rem;
+      font-family: var(--font-display);
+      margin-bottom: 2.5rem;
+    }
+    .prediction-sentence .typed { color: var(--text-primary); }
+    .prediction-sentence .cursor {
+      display: inline-block;
+      width: 2px;
+      height: 1.1em;
+      background: var(--accent);
+      margin-left: 3px;
+      animation: blink 1s step-end infinite;
+      vertical-align: text-bottom;
+    }
+    .prediction-sentence .predicted {
+      color: var(--accent);
+      opacity: 0;
+      transition: opacity 0.6s ease;
+    }
+    .prediction-sentence.step-2 .predicted { opacity: 1; }
+    .prediction-sentence.step-2 .cursor { display: none; }
+    @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
+
+    .probability-section {
+      opacity: 0;
+      transform: translateY(15px);
+      transition: all 0.5s ease;
+    }
+    .probability-section.visible { opacity: 1; transform: translateY(0); }
+    .probability-title { font-size: 0.8rem; color: var(--text-dim); margin-bottom: 1rem; }
+    .prob-bar {
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+      margin-bottom: 0.6rem;
+      opacity: 0;
+      transform: translateX(-10px);
+      transition: all 0.4s ease;
+    }
+    .prob-bar.visible { opacity: 1; transform: translateX(0); }
+    .prob-bar:nth-child(2) { transition-delay: 0.05s; }
+    .prob-bar:nth-child(3) { transition-delay: 0.1s; }
+    .prob-bar:nth-child(4) { transition-delay: 0.15s; }
+    .prob-bar:nth-child(5) { transition-delay: 0.2s; }
+    .prob-word {
+      width: 70px;
+      text-align: right;
+      font-size: 0.9rem;
+      color: var(--text-dim);
+      font-family: monospace;
+    }
+    .prob-bar.winner .prob-word { color: var(--accent); font-weight: 500; }
+    .prob-track {
+      flex: 1;
+      height: 24px;
+      background: rgba(255,255,255,0.03);
+      border-radius: 4px;
+      overflow: hidden;
+    }
+    .prob-fill {
+      height: 100%;
+      background: var(--accent);
+      border-radius: 4px;
+      width: 0;
+      transition: width 0.8s ease;
+    }
+    .prob-bar:not(.winner) .prob-fill { background: rgba(255,255,255,0.1); }
+    .prob-bar.visible .prob-fill { width: var(--width); }
+    .prob-percent { width: 45px; font-size: 0.8rem; color: var(--text-dim); }
+    .prob-bar.winner .prob-percent { color: var(--accent); }
+    .prediction-explanation {
+      margin-top: 2rem;
+      padding-top: 1.5rem;
+      border-top: 1px solid rgba(255,255,255,0.05);
+      font-size: 0.9rem;
+      color: var(--text-dim);
+      opacity: 0;
+      transition: opacity 0.5s ease 0.3s;
+    }
+    .prediction-explanation.visible { opacity: 1; }
+
+    /* TRAINING TIMELINE */
+    .training-timeline { position: relative; padding-left: 3rem; }
+    .training-timeline::before {
+      content: '';
+      position: absolute;
+      left: 7px;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: linear-gradient(180deg, var(--accent) 0%, var(--accent) 70%, var(--blue) 70%, var(--blue) 100%);
+    }
+    .training-phase {
+      position: relative;
+      margin-bottom: 3rem;
+      opacity: 0;
+      transform: translateY(20px);
+      transition: all 0.6s ease;
+    }
+    .training-phase.visible { opacity: 1; transform: translateY(0); }
+    .training-phase::before {
+      content: '';
+      position: absolute;
+      left: -3rem;
+      top: 0.5rem;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: var(--bg-dark);
+      border: 2px solid var(--accent);
+    }
+    .training-phase.active::before {
+      background: var(--accent);
+      box-shadow: 0 0 20px var(--accent-glow);
+    }
+    .training-phase.frozen::before { border-color: var(--blue); }
+    .training-phase.frozen.active::before {
+      background: var(--blue);
+      box-shadow: 0 0 20px rgba(107, 159, 212, 0.4);
+    }
+    .phase-header { display: flex; align-items: baseline; gap: 1rem; margin-bottom: 0.75rem; }
+    .phase-name { font-family: var(--font-display); font-size: 1.25rem; color: var(--text-primary); }
+    .phase-duration { font-size: 0.8rem; color: var(--text-dim); }
+    .phase-description { color: var(--text-secondary); font-size: 0.95rem; margin-bottom: 1rem; }
+    .phase-details {
+      background: rgba(255,255,255,0.02);
+      border-radius: 8px;
+      padding: 1rem 1.25rem;
+      font-size: 0.85rem;
+    }
+    .phase-details ul { list-style: none; color: var(--text-dim); }
+    .phase-details li { padding: 0.25rem 0; padding-left: 1.25rem; position: relative; }
+    .phase-details li::before { content: '→'; position: absolute; left: 0; color: var(--accent-soft); }
+
+    .frozen-banner {
+      background: linear-gradient(90deg, rgba(107, 159, 212, 0.1), rgba(107, 159, 212, 0.05));
+      border: 1px solid rgba(107, 159, 212, 0.2);
+      border-radius: 8px;
+      padding: 1.25rem 1.5rem;
+      margin-top: 2rem;
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+      opacity: 0;
+      transition: opacity 0.5s ease;
+    }
+    .frozen-banner.visible { opacity: 1; }
+    .frozen-icon {
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      background: rgba(107, 159, 212, 0.15);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .frozen-icon svg { width: 20px; height: 20px; stroke: var(--blue); }
+    .frozen-text { font-size: 0.9rem; color: var(--text-secondary); }
+    .frozen-text strong { color: var(--blue); }
+
+    /* CUTOFF DEMO */
+    .cutoff-demo {
+      background: var(--bg-elevated);
+      border-radius: 16px;
+      padding: 2.5rem;
+      border: 1px solid rgba(255,255,255,0.05);
+    }
+    .cutoff-scenario {
+      margin-bottom: 2rem;
+      opacity: 0;
+      transform: translateY(10px);
+      transition: all 0.5s ease;
+    }
+    .cutoff-scenario.visible { opacity: 1; transform: translateY(0); }
+    .cutoff-question {
+      background: rgba(196, 133, 106, 0.08);
+      border-radius: 8px;
+      padding: 1rem 1.25rem;
+      margin-bottom: 1rem;
+      font-size: 0.95rem;
+    }
+    .cutoff-question::before { content: 'Q: '; color: var(--accent); font-weight: 500; }
+    .cutoff-answer {
+      padding: 1rem 1.25rem;
+      border-radius: 8px;
+      font-size: 0.9rem;
+      display: flex;
+      align-items: flex-start;
+      gap: 0.75rem;
+    }
+    .cutoff-answer.known { background: rgba(123, 201, 163, 0.08); border: 1px solid rgba(123, 201, 163, 0.15); }
+    .cutoff-answer.unknown { background: rgba(212, 107, 107, 0.08); border: 1px solid rgba(212, 107, 107, 0.15); }
+    .cutoff-answer.searched { background: rgba(107, 159, 212, 0.08); border: 1px solid rgba(107, 159, 212, 0.15); }
+    .answer-icon {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      font-size: 0.75rem;
+    }
+    .known .answer-icon { background: rgba(123, 201, 163, 0.2); color: var(--green); }
+    .unknown .answer-icon { background: rgba(212, 107, 107, 0.2); color: var(--red); }
+    .searched .answer-icon { background: rgba(107, 159, 212, 0.2); color: var(--blue); }
+    .answer-content { flex: 1; }
+    .answer-content p { margin: 0; color: var(--text-secondary); }
+    .answer-label {
+      font-size: 0.7rem;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      margin-bottom: 0.25rem;
+      display: block;
+    }
+    .known .answer-label { color: var(--green); }
+    .unknown .answer-label { color: var(--red); }
+    .searched .answer-label { color: var(--blue); }
+    .cutoff-divider {
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+      margin: 2.5rem 0;
+      opacity: 0;
+      transition: opacity 0.5s ease;
+    }
+    .cutoff-divider.visible { opacity: 1; }
+    .cutoff-divider::before, .cutoff-divider::after {
+      content: '';
+      flex: 1;
+      height: 1px;
+      background: linear-gradient(90deg, transparent, var(--accent), transparent);
+    }
+    .cutoff-divider span {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.15em;
+      color: var(--accent);
+      white-space: nowrap;
+    }
+
+    /* CONVERSATION DEMO */
+    .conversation-demo {
+      background: var(--bg-elevated);
+      border-radius: 16px;
+      overflow: hidden;
+      border: 1px solid rgba(255,255,255,0.05);
+    }
+    .conversation-step {
+      padding: 2.5rem;
+      border-bottom: 1px solid rgba(255,255,255,0.03);
+      opacity: 0;
+      transition: opacity 0.5s ease;
+    }
+    .conversation-step:last-child { border-bottom: none; }
+    .conversation-step.visible { opacity: 1; }
+    .step-header { display: flex; align-items: center; gap: 1rem; margin-bottom: 1.5rem; }
+    .step-number {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      background: var(--accent);
+      color: var(--bg-dark);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.85rem;
+      font-weight: 500;
+    }
+    .step-title { font-size: 0.9rem; color: var(--text-secondary); }
+    .step-content { display: flex; gap: 2rem; align-items: flex-start; }
+    .context-package {
+      flex: 1;
+      background: var(--bg-card);
+      border-radius: 12px;
+      border: 1px solid rgba(255,255,255,0.05);
+      overflow: hidden;
+    }
+    .package-header {
+      background: rgba(255,255,255,0.02);
+      padding: 0.6rem 1rem;
+      font-size: 0.7rem;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: var(--text-dim);
+      border-bottom: 1px solid rgba(255,255,255,0.03);
+    }
+    .package-content { padding: 1rem; }
+    .msg {
+      padding: 0.6rem 0.9rem;
+      border-radius: 6px;
+      margin-bottom: 0.5rem;
+      font-size: 0.85rem;
+    }
+    .msg:last-child { margin-bottom: 0; }
+    .msg.user { background: rgba(196, 133, 106, 0.1); border: 1px solid rgba(196, 133, 106, 0.15); }
+    .msg.assistant { background: rgba(107, 159, 212, 0.1); border: 1px solid rgba(107, 159, 212, 0.15); }
+    .msg.new { animation: messageAppear 0.4s ease; }
+    @keyframes messageAppear {
+      from { opacity: 0; transform: translateY(5px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .send-arrow {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.5rem;
+      padding-top: 2rem;
+    }
+    .send-arrow svg { width: 32px; height: 32px; stroke: var(--accent); }
+    .send-arrow span {
+      font-size: 0.7rem;
+      color: var(--text-dim);
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+    }
+    .model-box {
+      width: 80px;
+      height: 80px;
+      background: linear-gradient(135deg, var(--bg-card), #1a1a1a);
+      border: 1px solid rgba(107, 159, 212, 0.3);
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      gap: 0.25rem;
+    }
+    .model-box svg { width: 24px; height: 24px; stroke: var(--blue); }
+    .model-box span {
+      font-size: 0.65rem;
+      color: var(--blue);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .step-insight {
+      margin-top: 1.5rem;
+      padding: 1rem 1.25rem;
+      background: rgba(196, 133, 106, 0.05);
+      border-radius: 8px;
+      font-size: 0.85rem;
+      color: var(--beige);
+      border-left: 2px solid var(--accent);
+    }
+
+    /* LAYER DIAGRAM */
+    .layer-diagram { display: flex; flex-direction: column; gap: 1rem; max-width: 500px; margin: 0 auto; }
+    .layer-card {
+      border-radius: 12px;
+      padding: 1.5rem;
+      opacity: 0;
+      transform: translateY(15px);
+      transition: all 0.5s ease;
+    }
+    .layer-card.visible { opacity: 1; transform: translateY(0); }
+    .layer-card.context { background: rgba(123, 201, 163, 0.08); border: 1px solid rgba(123, 201, 163, 0.2); }
+    .layer-card.app { background: rgba(196, 133, 106, 0.08); border: 1px solid rgba(196, 133, 106, 0.2); transition-delay: 0.15s; }
+    .layer-card.model { background: rgba(107, 159, 212, 0.08); border: 1px solid rgba(107, 159, 212, 0.2); transition-delay: 0.3s; }
+    .layer-header { display: flex; align-items: center; gap: 0.75rem; margin-bottom: 0.75rem; }
+    .layer-number { font-family: var(--font-display); font-size: 1.25rem; }
+    .context .layer-number { color: var(--green); }
+    .app .layer-number { color: var(--accent); }
+    .model .layer-number { color: var(--blue); }
+    .layer-name { font-family: var(--font-display); font-size: 1.1rem; }
+    .context .layer-name { color: var(--green); }
+    .app .layer-name { color: var(--accent); }
+    .model .layer-name { color: var(--blue); }
+    .layer-desc { font-size: 0.9rem; color: var(--text-secondary); }
+    .layer-features { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 1rem; }
+    .layer-feature {
+      font-size: 0.75rem;
+      padding: 0.3rem 0.6rem;
+      border-radius: 4px;
+      background: rgba(255,255,255,0.05);
+      color: var(--text-dim);
+    }
+
+    /* MISCONCEPTIONS */
+    .misconception-item {
+      margin-bottom: 2rem;
+      opacity: 0;
+      transform: translateY(15px);
+      transition: all 0.5s ease;
+    }
+    .misconception-item.visible { opacity: 1; transform: translateY(0); }
+    .myth-box {
+      background: rgba(212, 107, 107, 0.05);
+      border: 1px solid rgba(212, 107, 107, 0.15);
+      border-radius: 8px 8px 0 0;
+      padding: 1rem 1.25rem;
+    }
+    .myth-label {
+      font-size: 0.65rem;
+      text-transform: uppercase;
+      letter-spacing: 0.15em;
+      color: var(--red);
+      margin-bottom: 0.5rem;
+    }
+    .myth-box p { margin: 0; color: var(--text-secondary); font-size: 0.95rem; }
+    .reality-box {
+      background: rgba(123, 201, 163, 0.05);
+      border: 1px solid rgba(123, 201, 163, 0.15);
+      border-top: none;
+      border-radius: 0 0 8px 8px;
+      padding: 1rem 1.25rem;
+    }
+    .reality-label {
+      font-size: 0.65rem;
+      text-transform: uppercase;
+      letter-spacing: 0.15em;
+      color: var(--green);
+      margin-bottom: 0.5rem;
+    }
+    .reality-box p { margin: 0; color: var(--text-primary); font-size: 0.95rem; }
+
+    /* SUMMARY */
+    .summary-section { padding: 15vh 2rem; text-align: center; }
+    .summary-section h2 {
+      font-family: var(--font-display);
+      font-size: clamp(1.8rem, 4vw, 2.5rem);
+      margin-bottom: 3rem;
+    }
+    .summary-takeaways { max-width: 600px; margin: 0 auto; text-align: left; }
+    .takeaway {
+      display: flex;
+      gap: 1rem;
+      margin-bottom: 1.5rem;
+      opacity: 0;
+      transform: translateY(15px);
+      transition: all 0.5s ease;
+    }
+    .takeaway.visible { opacity: 1; transform: translateY(0); }
+    .takeaway-number {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      background: var(--accent);
+      color: var(--bg-dark);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 500;
+      flex-shrink: 0;
+    }
+    .takeaway-content h3 {
+      font-family: var(--font-display);
+      font-size: 1.1rem;
+      margin-bottom: 0.25rem;
+      color: var(--text-primary);
+    }
+    .takeaway-content p { font-size: 0.9rem; color: var(--text-secondary); margin: 0; }
+
+    footer {
+      text-align: center;
+      padding: 4rem 2rem;
+      color: var(--text-dim);
+      font-size: 0.8rem;
+      border-top: 1px solid rgba(255,255,255,0.03);
+    }
+
+    @media (max-width: 700px) {
+      .step-content { flex-direction: column; gap: 1.5rem; }
+      .send-arrow { flex-direction: row; padding-top: 0; }
+      .send-arrow svg { transform: rotate(90deg); }
+      .visual-break { margin: 3rem -1rem; padding: 2.5rem 1rem; }
+      .lang-selector { top: 1rem; right: 1rem; }
+    }
+  </style>
+</head>
+<body>
+
+<!-- LANGUAGE SELECTOR -->
+<div class="lang-selector">
+  <button class="lang-btn" data-lang="en" onclick="setLanguage('en')">EN</button>
+  <button class="lang-btn active" data-lang="fr" onclick="setLanguage('fr')">FR</button>
+</div>
+
+<!-- HERO -->
+<section class="hero">
+  <h1>
+    <span class="en">How Large Language Models <em>Actually</em> Work</span>
+    <span class="fr">Comment les LLMs fonctionnent <em>vraiment</em></span>
+  </h1>
+  <p class="subtitle">
+    <span class="en">A plain-language guide to understanding AI assistants. No technical background required.</span>
+    <span class="fr">Un guide accessible pour comprendre les assistants IA. Aucune connaissance technique requise.</span>
+  </p>
+  <div class="scroll-hint">
+    <span class="en">Scroll to begin</span>
+    <span class="fr">Défiler pour commencer</span>
+    <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round">
+      <path d="M12 5v14M5 12l7 7 7-7"/>
+    </svg>
+  </div>
+</section>
+
+<!-- NARRATIVE -->
+<div class="narrative">
+
+  <!-- PART 1 -->
+  <section class="narrative-section" id="part1">
+    <div class="part-label">
+      <span class="en">Part 1</span>
+      <span class="fr">Partie 1</span>
+    </div>
+    <h2>
+      <span class="en">The Prediction Machine</span>
+      <span class="fr">La Machine à Prédictions</span>
+    </h2>
+    
+    <p class="en">At its core, a Large Language Model is a sophisticated text prediction machine. Given some text, it predicts what text should come next. That's it.</p>
+    <p class="fr">À la base, un Large Language Model (LLM) est une machine de prédiction de texte sophistiquée. Étant donné un texte, il prédit quel texte devrait suivre. C'est tout.</p>
+    
+    <p class="en">Think of it like an incredibly well-read autocomplete. When you type on your phone and it suggests the next word, that's a tiny version of what an LLM does — except an LLM has "read" billions of pages of text and can predict not just the next word, but entire paragraphs that make sense in context.</p>
+    <p class="fr">Le modèle fonctionne comme un système de saisie automatique extrêmement performant. Quand vous tapez sur votre téléphone et qu'il suggère le mot suivant, c'est une version miniature de ce que fait un LLM — sauf qu'un LLM a "lu" des milliards de pages de texte et peut prédire non seulement le mot suivant, mais des paragraphes entiers cohérents avec le contexte.</p>
+
+    <div class="visual-break">
+      <div class="prediction-demo" id="predictionDemo">
+        <div class="prediction-label">
+          <span class="en">How the model generates text</span>
+          <span class="fr">Comment le modèle génère du texte</span>
+        </div>
+        <div class="prediction-sentence" id="predictionSentence">
+          <span class="typed en">The capital of France is</span>
+          <span class="typed fr">La capitale de la France est</span>
+          <span class="cursor"></span>
+          <span class="predicted"> Paris</span>
+        </div>
+        
+        <div class="probability-section" id="probabilitySection">
+          <div class="probability-title">
+            <span class="en">The model calculates probabilities for every possible next word:</span>
+            <span class="fr">Le modèle calcule les probabilités pour chaque mot suivant possible :</span>
+          </div>
+          <div class="prob-bar winner" style="--width: 94%">
+            <span class="prob-word">Paris</span>
+            <div class="prob-track"><div class="prob-fill"></div></div>
+            <span class="prob-percent">94%</span>
+          </div>
+          <div class="prob-bar" style="--width: 2%">
+            <span class="prob-word">une</span>
+            <div class="prob-track"><div class="prob-fill"></div></div>
+            <span class="prob-percent">2%</span>
+          </div>
+          <div class="prob-bar" style="--width: 1.5%">
+            <span class="prob-word">la</span>
+            <div class="prob-track"><div class="prob-fill"></div></div>
+            <span class="prob-percent">1.5%</span>
+          </div>
+          <div class="prob-bar" style="--width: 1%">
+            <span class="prob-word">située</span>
+            <div class="prob-track"><div class="prob-fill"></div></div>
+            <span class="prob-percent">1%</span>
+          </div>
+        </div>
+        
+        <div class="prediction-explanation" id="predictionExplanation">
+          <span class="en">The highest-probability word is selected and added to the sequence. Then the process repeats for the next word. An entire response is built one piece at a time.</span>
+          <span class="fr">Le mot avec la probabilité la plus élevée est sélectionné et ajouté à la séquence. Puis le processus se répète pour le mot suivant. Une réponse entière est construite morceau par morceau.</span>
+        </div>
+      </div>
+    </div>
+
+    <p class="en">Here's the key insight: <strong>An LLM doesn't "know" anything.</strong> It has learned statistical patterns about how words and ideas relate to each other. When it gives you a correct answer, it's because it has seen similar patterns many thousands of times during training.</p>
+    <p class="fr">Le point essentiel : <strong>un LLM ne "sait" rien.</strong> Il a appris des schémas statistiques sur la façon dont les mots et les idées sont liés entre eux. Quand il donne une réponse correcte, c'est parce qu'il a rencontré des schémas similaires des milliers de fois pendant l'entraînement.</p>
+
+    <div class="highlight-box">
+      <p class="en"><strong>The fundamental truth:</strong> An LLM is a very sophisticated autocomplete. Everything else — the apparent knowledge, the reasoning, the helpfulness — emerges from this prediction process at massive scale.</p>
+      <p class="fr"><strong>La vérité fondamentale :</strong> un LLM est un système de saisie automatique très sophistiqué. Tout le reste — les connaissances apparentes, le raisonnement, l'utilité — émerge de ce processus de prédiction à très grande échelle.</p>
+    </div>
+  </section>
+
+  <!-- PART 2 -->
+  <section class="narrative-section" id="part2">
+    <div class="part-label">
+      <span class="en">Part 2</span>
+      <span class="fr">Partie 2</span>
+    </div>
+    <h2>
+      <span class="en">How an LLM Gets Built</span>
+      <span class="fr">Comment un LLM est Construit</span>
+    </h2>
+    
+    <p class="en">An LLM isn't born smart. It goes through distinct learning phases, all of which happen <em>before</em> you ever talk to it.</p>
+    <p class="fr">Un LLM ne naît pas intelligent. Il passe par des phases d'apprentissage distinctes, qui se produisent toutes <em>avant</em> que vous ne lui parliez.</p>
+
+    <div class="visual-break">
+      <div class="training-timeline" id="trainingTimeline">
+        
+        <div class="training-phase" id="phase1">
+          <div class="phase-header">
+            <span class="phase-name en">Pre-training</span>
+            <span class="phase-name fr">Pré-entraînement</span>
+            <span class="phase-duration en">Months of computation, millions of dollars</span>
+            <span class="phase-duration fr">Des mois de calcul, des millions de dollars</span>
+          </div>
+          <p class="phase-description en">The model reads enormous amounts of text from the internet, books, articles, and code. It learns the statistical patterns of language.</p>
+          <p class="phase-description fr">Le modèle lit d'énormes quantités de texte provenant d'internet, de livres, d'articles et de code. Il apprend les schémas statistiques du langage.</p>
+          <div class="phase-details">
+            <ul class="en">
+              <li>Grammar and sentence structure</li>
+              <li>Facts and information (though imperfectly)</li>
+              <li>How ideas and concepts connect to each other</li>
+              <li>Different writing styles and formats</li>
+            </ul>
+            <ul class="fr">
+              <li>Grammaire et structure des phrases</li>
+              <li>Faits et informations (bien qu'imparfaitement)</li>
+              <li>Comment les idées et concepts sont connectés</li>
+              <li>Différents styles et formats d'écriture</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="training-phase" id="phase2">
+          <div class="phase-header">
+            <span class="phase-name en">Fine-tuning</span>
+            <span class="phase-name fr">Ajustement (Fine-tuning)</span>
+            <span class="phase-duration en">Learning the format of helpfulness</span>
+            <span class="phase-duration fr">Apprendre à être utile</span>
+          </div>
+          <p class="phase-description en">The raw model can complete text, but it's not useful for conversation yet. Ask it a question and it might just continue writing more questions. So it's trained on carefully curated examples of helpful conversations.</p>
+          <p class="phase-description fr">Le modèle brut peut compléter du texte, mais il n'est pas encore utile pour la conversation. Posez-lui une question et il pourrait simplement continuer à écrire d'autres questions. Il est donc entraîné sur des exemples de conversations utiles soigneusement sélectionnés.</p>
+        </div>
+
+        <div class="training-phase" id="phase3">
+          <div class="phase-header">
+            <span class="phase-name en">Alignment</span>
+            <span class="phase-name fr">Alignement</span>
+            <span class="phase-duration en">Learning values and safety</span>
+            <span class="phase-duration fr">Apprendre les valeurs et la sécurité</span>
+          </div>
+          <p class="phase-description en">Human trainers rate different responses. The model learns which responses humans prefer — not just for accuracy, but for helpfulness, honesty, and safety.</p>
+          <p class="phase-description fr">Des formateurs humains évaluent différentes réponses. Le modèle apprend quelles réponses les humains préfèrent — pas seulement pour l'exactitude, mais pour l'utilité, l'honnêteté et la sécurité.</p>
+        </div>
+
+        <div class="training-phase frozen active" id="phase4">
+          <div class="phase-header">
+            <span class="phase-name en">Model Frozen</span>
+            <span class="phase-name fr">Modèle Figé</span>
+            <span class="phase-duration en">Training complete</span>
+            <span class="phase-duration fr">Entraînement terminé</span>
+          </div>
+          <p class="phase-description en">Once these phases complete, the model's parameters are locked. The version you talk to is a fixed snapshot.</p>
+          <p class="phase-description fr">Une fois ces phases terminées, les paramètres du modèle sont verrouillés. La version à laquelle vous parlez est un instantané fixe.</p>
+        </div>
+
+        <div class="frozen-banner" id="frozenBanner">
+          <div class="frozen-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round">
+              <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+              <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+            </svg>
+          </div>
+          <div class="frozen-text">
+            <span class="en"><strong>This is crucial:</strong> The model does not learn from your conversations. It does not update its knowledge. It does not remember you tomorrow.</span>
+            <span class="fr"><strong>C'est crucial :</strong> Le modèle n'apprend pas de vos conversations. Il ne met pas à jour ses connaissances. Il ne se souviendra pas de vous demain.</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <h3>
+      <span class="en">The Knowledge Cutoff</span>
+      <span class="fr">La Date Limite de Connaissance</span>
+    </h3>
+    
+    <p class="en">Because training ends at a specific point in time, the model has a <strong>knowledge cutoff date</strong>. It simply doesn't know about anything that happened after its training data was collected.</p>
+    <p class="fr">Parce que l'entraînement se termine à un moment précis, le modèle a une <strong>date limite de connaissance</strong>. Il ne sait tout simplement rien de ce qui s'est passé après la collecte de ses données d'entraînement.</p>
+
+    <div class="visual-break">
+      <div class="cutoff-demo" id="cutoffDemo">
+        
+        <div class="cutoff-scenario" id="cutoffKnown">
+          <div class="cutoff-question">
+            <span class="en">Who wrote "Pride and Prejudice"?</span>
+            <span class="fr">Qui a écrit "Orgueil et Préjugés" ?</span>
+          </div>
+          <div class="cutoff-answer known">
+            <div class="answer-icon">✓</div>
+            <div class="answer-content">
+              <span class="answer-label en">In training data</span>
+              <span class="answer-label fr">Dans les données d'entraînement</span>
+              <p class="en">Jane Austen wrote "Pride and Prejudice," published in 1813. This information appeared countless times in the training data.</p>
+              <p class="fr">Jane Austen a écrit "Orgueil et Préjugés", publié en 1813. Cette information est apparue d'innombrables fois dans les données d'entraînement.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="cutoff-divider" id="cutoffDivider">
+          <span class="en">Knowledge Cutoff Date</span>
+          <span class="fr">Date Limite de Connaissance</span>
+        </div>
+
+        <div class="cutoff-scenario" id="cutoffUnknown">
+          <div class="cutoff-question">
+            <span class="en">Who won the election last month?</span>
+            <span class="fr">Qui a gagné l'élection le mois dernier ?</span>
+          </div>
+          <div class="cutoff-answer unknown">
+            <div class="answer-icon">?</div>
+            <div class="answer-content">
+              <span class="answer-label en">After training ended</span>
+              <span class="answer-label fr">Après la fin de l'entraînement</span>
+              <p class="en">The model genuinely doesn't know. This event happened after its training data was collected.</p>
+              <p class="fr">Le modèle ne sait vraiment pas. Cet événement s'est produit après la collecte de ses données d'entraînement.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="cutoff-scenario" id="cutoffSearched">
+          <div class="cutoff-question">
+            <span class="en">What's the current weather in Paris?</span>
+            <span class="fr">Quel temps fait-il actuellement à Paris ?</span>
+          </div>
+          <div class="cutoff-answer searched">
+            <div class="answer-icon">🔍</div>
+            <div class="answer-content">
+              <span class="answer-label en">Retrieved via web search</span>
+              <span class="answer-label fr">Récupéré via recherche web</span>
+              <p class="en">When AI apps can answer current questions, it's because a separate system searched the web and added the results as text for the model to read.</p>
+              <p class="fr">Quand les applications IA peuvent répondre à des questions actuelles, c'est parce qu'un système séparé a cherché sur le web et ajouté les résultats comme texte pour que le modèle les lise.</p>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </section>
+
+  <!-- PART 3 -->
+  <section class="narrative-section" id="part3">
+    <div class="part-label">
+      <span class="en">Part 3</span>
+      <span class="fr">Partie 3</span>
+    </div>
+    <h2>
+      <span class="en">How a Conversation Actually Works</span>
+      <span class="fr">Comment une Conversation Fonctionne Vraiment</span>
+    </h2>
+    
+    <p class="en">This is where most misconceptions live.</p>
+    <p class="fr">C'est là que se concentrent la plupart des idées fausses.</p>
+    
+    <p class="en">When you chat with an AI assistant, it feels like a flowing conversation. The AI seems to remember what you said five messages ago.</p>
+    <p class="fr">Quand vous discutez avec un assistant IA, cela ressemble à une conversation fluide. L'IA semble se souvenir de ce que vous avez dit il y a cinq messages.</p>
+
+    <div class="highlight-box">
+      <p class="en"><strong>Every single time you send a message, the entire conversation history is sent to the model from scratch.</strong></p>
+      <p class="fr"><strong>Chaque fois que vous envoyez un message, l'historique complet de la conversation est envoyé au modèle depuis le début.</strong></p>
+      <p class="en">The model doesn't "remember" your previous messages. It <em>re-reads</em> them. Every. Single. Time.</p>
+      <p class="fr">Le modèle ne "se souvient" pas de vos messages précédents. Il les <em>relit</em>. À. Chaque. Fois.</p>
+    </div>
+
+    <div class="visual-break-wide">
+      <div class="visual-inner">
+        <div class="conversation-demo" id="conversationDemo">
+          
+          <div class="conversation-step" id="convStep1">
+            <div class="step-header">
+              <div class="step-number">1</div>
+              <div class="step-title">
+                <span class="en">You send your first message</span>
+                <span class="fr">Vous envoyez votre premier message</span>
+              </div>
+            </div>
+            <div class="step-content">
+              <div class="context-package">
+                <div class="package-header">
+                  <span class="en">What gets sent to the model</span>
+                  <span class="fr">Ce qui est envoyé au modèle</span>
+                </div>
+                <div class="package-content">
+                  <div class="msg user">
+                    <span class="en">What is photosynthesis?</span>
+                    <span class="fr">Qu'est-ce que la photosynthèse ?</span>
+                  </div>
+                </div>
+              </div>
+              <div class="send-arrow">
+                <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round">
+                  <path d="M5 12h14M12 5l7 7-7 7"/>
+                </svg>
+                <span class="en">Sent</span>
+                <span class="fr">Envoyé</span>
+              </div>
+              <div class="model-box">
+                <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round">
+                  <path d="M12 2a10 10 0 1 0 10 10H12V2z"/>
+                </svg>
+                <span>Model</span>
+              </div>
+            </div>
+            <div class="step-insight">
+              <span class="en">The model sees only your question. It generates a response about photosynthesis.</span>
+              <span class="fr">Le modèle ne voit que votre question. Il génère une réponse sur la photosynthèse.</span>
+            </div>
+          </div>
+
+          <div class="conversation-step" id="convStep2">
+            <div class="step-header">
+              <div class="step-number">2</div>
+              <div class="step-title">
+                <span class="en">You ask a follow-up question</span>
+                <span class="fr">Vous posez une question de suivi</span>
+              </div>
+            </div>
+            <div class="step-content">
+              <div class="context-package">
+                <div class="package-header">
+                  <span class="en">What gets sent to the model</span>
+                  <span class="fr">Ce qui est envoyé au modèle</span>
+                </div>
+                <div class="package-content">
+                  <div class="msg user">
+                    <span class="en">What is photosynthesis?</span>
+                    <span class="fr">Qu'est-ce que la photosynthèse ?</span>
+                  </div>
+                  <div class="msg assistant">
+                    <span class="en">Photosynthesis is how plants convert sunlight into energy...</span>
+                    <span class="fr">La photosynthèse est le processus par lequel les plantes convertissent la lumière du soleil en énergie...</span>
+                  </div>
+                  <div class="msg user new">
+                    <span class="en">How efficient is it?</span>
+                    <span class="fr">Quelle est son efficacité ?</span>
+                  </div>
+                </div>
+              </div>
+              <div class="send-arrow">
+                <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round">
+                  <path d="M5 12h14M12 5l7 7-7 7"/>
+                </svg>
+                <span class="en">Sent</span>
+                <span class="fr">Envoyé</span>
+              </div>
+              <div class="model-box">
+                <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round">
+                  <path d="M12 2a10 10 0 1 0 10 10H12V2z"/>
+                </svg>
+                <span>Model</span>
+              </div>
+            </div>
+            <div class="step-insight">
+              <span class="en">The model receives the <strong>entire conversation again</strong> — your first question, its previous answer, and your new question. It re-reads everything.</span>
+              <span class="fr">Le modèle reçoit <strong>toute la conversation à nouveau</strong> — votre première question, sa réponse précédente, et votre nouvelle question. Il relit tout.</span>
+            </div>
+          </div>
+
+          <div class="conversation-step" id="convStep3">
+            <div class="step-header">
+              <div class="step-number">3</div>
+              <div class="step-title">
+                <span class="en">You ask another question</span>
+                <span class="fr">Vous posez une autre question</span>
+              </div>
+            </div>
+            <div class="step-content">
+              <div class="context-package">
+                <div class="package-header">
+                  <span class="en">What gets sent to the model</span>
+                  <span class="fr">Ce qui est envoyé au modèle</span>
+                </div>
+                <div class="package-content">
+                  <div class="msg user">
+                    <span class="en">What is photosynthesis?</span>
+                    <span class="fr">Qu'est-ce que la photosynthèse ?</span>
+                  </div>
+                  <div class="msg assistant">
+                    <span class="en">Photosynthesis is how plants convert sunlight into energy...</span>
+                    <span class="fr">La photosynthèse est le processus par lequel les plantes convertissent la lumière du soleil en énergie...</span>
+                  </div>
+                  <div class="msg user">
+                    <span class="en">How efficient is it?</span>
+                    <span class="fr">Quelle est son efficacité ?</span>
+                  </div>
+                  <div class="msg assistant">
+                    <span class="en">Natural photosynthesis is about 1-2% efficient...</span>
+                    <span class="fr">La photosynthèse naturelle est efficace à environ 1-2%...</span>
+                  </div>
+                  <div class="msg user new">
+                    <span class="en">Can we improve on that?</span>
+                    <span class="fr">Peut-on améliorer cela ?</span>
+                  </div>
+                </div>
+              </div>
+              <div class="send-arrow">
+                <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round">
+                  <path d="M5 12h14M12 5l7 7-7 7"/>
+                </svg>
+                <span class="en">Sent</span>
+                <span class="fr">Envoyé</span>
+              </div>
+              <div class="model-box">
+                <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round">
+                  <path d="M12 2a10 10 0 1 0 10 10H12V2z"/>
+                </svg>
+                <span>Model</span>
+              </div>
+            </div>
+            <div class="step-insight">
+              <span class="en">Again, the <strong>complete history</strong> is sent. The model has no internal memory of previous exchanges.</span>
+              <span class="fr">Encore une fois, <strong>l'historique complet</strong> est envoyé. Le modèle n'a pas de mémoire interne des échanges précédents.</span>
+            </div>
+          </div>
+
+        </div>
+      </div>
+    </div>
+
+    <h3>
+      <span class="en">The Context Window</span>
+      <span class="fr">La Fenêtre de Contexte</span>
+    </h3>
+    
+    <p class="en">The model can only "see" a limited amount of text at once — this is called the <strong>context window</strong>. If a conversation gets too long, the oldest messages get pushed out.</p>
+    <p class="fr">Le modèle ne peut "voir" qu'une quantité limitée de texte à la fois — c'est ce qu'on appelle la <strong>fenêtre de contexte</strong>. Si une conversation devient trop longue, les messages les plus anciens disparaissent.</p>
+  </section>
+
+  <!-- PART 4 -->
+  <section class="narrative-section" id="part4">
+    <div class="part-label">
+      <span class="en">Part 4</span>
+      <span class="fr">Partie 4</span>
+    </div>
+    <h2>
+      <span class="en">The App Layer</span>
+      <span class="fr">La Couche Application</span>
+    </h2>
+    
+    <p class="en">If the model is frozen and has no memory, why does the AI <em>seem</em> like it remembers things about you?</p>
+    <p class="fr">Si le modèle est figé et n'a pas de mémoire, pourquoi l'IA <em>semble-t-elle</em> se souvenir de choses sur vous ?</p>
+    
+    <p class="en"><strong>The answer: The application built around the model adds features that the model itself doesn't have.</strong></p>
+    <p class="fr"><strong>La réponse : L'application construite autour du modèle ajoute des fonctionnalités que le modèle lui-même n'a pas.</strong></p>
+
+    <div class="visual-break">
+      <div class="layer-diagram" id="layerDiagram">
+        
+        <div class="layer-card context" id="layerContext">
+          <div class="layer-header">
+            <span class="layer-number">①</span>
+            <span class="layer-name">
+              <span class="en">The Context Window</span>
+              <span class="fr">La Fenêtre de Contexte</span>
+            </span>
+          </div>
+          <p class="layer-desc">
+            <span class="en">Everything the model can see right now — your messages, memory notes, search results.</span>
+            <span class="fr">Tout ce que le modèle peut voir en ce moment — vos messages, les notes de mémoire, les résultats de recherche.</span>
+          </p>
+        </div>
+
+        <div class="layer-card app" id="layerApp">
+          <div class="layer-header">
+            <span class="layer-number">②</span>
+            <span class="layer-name">
+              <span class="en">The App Layer</span>
+              <span class="fr">La Couche Application</span>
+            </span>
+          </div>
+          <p class="layer-desc">
+            <span class="en">Built around the model to extend its capabilities.</span>
+            <span class="fr">Construite autour du modèle pour étendre ses capacités.</span>
+          </p>
+          <div class="layer-features">
+            <span class="layer-feature en">Memory</span>
+            <span class="layer-feature fr">Mémoire</span>
+            <span class="layer-feature en">Web search</span>
+            <span class="layer-feature fr">Recherche web</span>
+            <span class="layer-feature en">File handling</span>
+            <span class="layer-feature fr">Fichiers</span>
+            <span class="layer-feature en">Tools</span>
+            <span class="layer-feature fr">Outils</span>
+          </div>
+        </div>
+
+        <div class="layer-card model" id="layerModel">
+          <div class="layer-header">
+            <span class="layer-number">③</span>
+            <span class="layer-name">
+              <span class="en">The Model</span>
+              <span class="fr">Le Modèle</span>
+            </span>
+          </div>
+          <p class="layer-desc">
+            <span class="en">A frozen text prediction engine. No memory, no internet access.</span>
+            <span class="fr">Un moteur de prédiction de texte figé. Pas de mémoire, pas d'accès internet.</span>
+          </p>
+        </div>
+
+      </div>
+    </div>
+  </section>
+
+  <!-- PART 5 -->
+  <section class="narrative-section" id="part5">
+    <div class="part-label">
+      <span class="en">Part 5</span>
+      <span class="fr">Partie 5</span>
+    </div>
+    <h2>
+      <span class="en">Common Misconceptions</span>
+      <span class="fr">Idées Reçues Courantes</span>
+    </h2>
+
+    <div class="misconception-item" id="myth1">
+      <div class="myth-box">
+        <div class="myth-label">
+          <span class="en">✗ What people think</span>
+          <span class="fr">✗ Ce que les gens pensent</span>
+        </div>
+        <p class="en">"The AI is learning from our conversations"</p>
+        <p class="fr">"L'IA apprend de nos conversations"</p>
+      </div>
+      <div class="reality-box">
+        <div class="reality-label">
+          <span class="en">✓ What's actually true</span>
+          <span class="fr">✓ Ce qui est vrai</span>
+        </div>
+        <p class="en">The model is frozen. Training happened months or years ago. Your conversations don't change it.</p>
+        <p class="fr">Le modèle est figé. L'entraînement s'est produit il y a des mois ou des années. Vos conversations ne le changent pas.</p>
+      </div>
+    </div>
+
+    <div class="misconception-item" id="myth2">
+      <div class="myth-box">
+        <div class="myth-label">
+          <span class="en">✗ What people think</span>
+          <span class="fr">✗ Ce que les gens pensent</span>
+        </div>
+        <p class="en">"It remembers what I told it last week"</p>
+        <p class="fr">"Il se souvient de ce que je lui ai dit la semaine dernière"</p>
+      </div>
+      <div class="reality-box">
+        <div class="reality-label">
+          <span class="en">✓ What's actually true</span>
+          <span class="fr">✓ Ce qui est vrai</span>
+        </div>
+        <p class="en">A separate memory system stores notes and feeds them in. The model re-reads everything each time.</p>
+        <p class="fr">Un système de mémoire séparé stocke des notes et les injecte. Le modèle relit tout à chaque fois.</p>
+      </div>
+    </div>
+
+    <div class="misconception-item" id="myth3">
+      <div class="myth-box">
+        <div class="myth-label">
+          <span class="en">✗ What people think</span>
+          <span class="fr">✗ Ce que les gens pensent</span>
+        </div>
+        <p class="en">"It knows things because it's connected to the internet"</p>
+        <p class="fr">"Il sait des choses parce qu'il est connecté à internet"</p>
+      </div>
+      <div class="reality-box">
+        <div class="reality-label">
+          <span class="en">✓ What's actually true</span>
+          <span class="fr">✓ Ce qui est vrai</span>
+        </div>
+        <p class="en">The model has no internet connection. It reads search results that are fetched for it.</p>
+        <p class="fr">Le modèle n'a pas de connexion internet. Il lit les résultats de recherche qui sont récupérés pour lui.</p>
+      </div>
+    </div>
+
+  </section>
+
+  <!-- SUMMARY -->
+  <section class="summary-section" id="summary">
+    <h2>
+      <span class="en">Key Takeaways</span>
+      <span class="fr">Points Clés</span>
+    </h2>
+    
+    <div class="summary-takeaways">
+      <div class="takeaway" id="takeaway1">
+        <div class="takeaway-number">1</div>
+        <div class="takeaway-content">
+          <h3 class="en">LLMs are prediction machines</h3>
+          <h3 class="fr">Les LLMs sont des machines à prédictions</h3>
+          <p class="en">They predict the most likely next text based on patterns learned during training.</p>
+          <p class="fr">Ils prédisent le texte suivant le plus probable en se basant sur des schémas appris pendant l'entraînement.</p>
+        </div>
+      </div>
+
+      <div class="takeaway" id="takeaway2">
+        <div class="takeaway-number">2</div>
+        <div class="takeaway-content">
+          <h3 class="en">The model is frozen</h3>
+          <h3 class="fr">Le modèle est figé</h3>
+          <p class="en">Training ends before you chat. Your conversations don't change the model.</p>
+          <p class="fr">L'entraînement se termine avant que vous ne discutiez. Vos conversations ne changent pas le modèle.</p>
+        </div>
+      </div>
+
+      <div class="takeaway" id="takeaway3">
+        <div class="takeaway-number">3</div>
+        <div class="takeaway-content">
+          <h3 class="en">Every message sends the full history</h3>
+          <h3 class="fr">Chaque message envoie l'historique complet</h3>
+          <p class="en">The model re-reads the entire conversation each time. There's no internal memory.</p>
+          <p class="fr">Le modèle relit toute la conversation à chaque fois. Il n'y a pas de mémoire interne.</p>
+        </div>
+      </div>
+
+      <div class="takeaway" id="takeaway4">
+        <div class="takeaway-number">4</div>
+        <div class="takeaway-content">
+          <h3 class="en">Apps add the "smart" features</h3>
+          <h3 class="fr">Les apps ajoutent les fonctionnalités "intelligentes"</h3>
+          <p class="en">Memory, web search, file handling — built around the model, not inside it.</p>
+          <p class="fr">Mémoire, recherche web, gestion de fichiers — construits autour du modèle, pas à l'intérieur.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</div>
+
+<footer>
+  <p class="en">Understanding these concepts helps you use AI tools more effectively.</p>
+  <p class="fr">Comprendre ces concepts vous aide à utiliser les outils IA plus efficacement.</p>
+</footer>
+
+<script>
+  function setLanguage(lang) {
+    document.documentElement.lang = lang;
+    document.querySelectorAll('.lang-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.lang === lang);
+    });
+    localStorage.setItem('preferred-lang', lang);
+  }
+
+  // Load saved language
+  const savedLang = localStorage.getItem('preferred-lang');
+  if (savedLang) setLanguage(savedLang);
+
+  // Scroll animations
+  const observer = new IntersectionObserver((entries) => {
+    entries.forEach(entry => {
+      if (entry.isIntersecting) {
+        const el = entry.target;
+        el.classList.add('visible');
+        
+        if (el.id === 'predictionDemo') {
+          setTimeout(() => {
+            document.getElementById('probabilitySection').classList.add('visible');
+            document.querySelectorAll('.prob-bar').forEach(b => b.classList.add('visible'));
+          }, 300);
+          setTimeout(() => {
+            document.getElementById('predictionSentence').classList.add('step-2');
+          }, 1500);
+          setTimeout(() => {
+            document.getElementById('predictionExplanation').classList.add('visible');
+          }, 2000);
+        }
+      }
+    });
+  }, { threshold: 0.2 });
+
+  // Observe elements
+  const ids = [
+    'predictionDemo', 'phase1', 'phase2', 'phase3', 'phase4', 'frozenBanner',
+    'cutoffKnown', 'cutoffDivider', 'cutoffUnknown', 'cutoffSearched',
+    'convStep1', 'convStep2', 'convStep3',
+    'layerContext', 'layerApp', 'layerModel',
+    'myth1', 'myth2', 'myth3',
+    'takeaway1', 'takeaway2', 'takeaway3', 'takeaway4'
+  ];
+  
+  ids.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) observer.observe(el);
+  });
+
+  // Trigger for elements in view on load
+  setTimeout(() => {
+    ids.forEach(id => {
+      const el = document.getElementById(id);
+      if (el) {
+        const rect = el.getBoundingClientRect();
+        if (rect.top < window.innerHeight && rect.bottom > 0) {
+          el.classList.add('visible');
+        }
+      }
+    });
+  }, 300);
+</script>
+</body>
+</html>
